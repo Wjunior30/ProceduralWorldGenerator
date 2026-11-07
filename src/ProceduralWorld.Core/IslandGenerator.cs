@@ -49,6 +49,7 @@ public sealed partial class TerrainGenerator
             double bend = ((_seed >> (5 + t)) % 100 / 100.0 - .5) * .25;
             _tributaries.Add((TributaryCourse((hx, hz), j, bend), joinS, bend));
         }
+        if (_settings.Regions) PrepareRegions();
     }
 
     // A side river from its head to main-course point j, bowed sideways by bend (share of its length).
@@ -76,6 +77,7 @@ public sealed partial class TerrainGenerator
         // Hills only near the mountain; the outer island becomes broad lowland plains for settlements.
         double hills = Math.Max(0, h - _settings.BaseElevation * .6) * (.16 + .30 * Smooth(.30, .10, distance));
         double landHeight = sea + 2 + (hills + peak) * inland;
+        if (_settings.Regions) landHeight = RegionHeight(landHeight, hills, nx, nz, inland, featureB);
         double delta = DeltaMask(nx, nz, distance);
         landHeight += (sea + 5.5 + featureB * 1.0 - landHeight) * delta;
         double canyon = CanyonMask(nx, nz, distance);

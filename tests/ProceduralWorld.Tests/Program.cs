@@ -197,6 +197,65 @@ for (int z = 0; z < 65; z++) for (int x = 0; x < 65; x++)
 double resolutionRmse = Math.Sqrt(squaredError / (65 * 65));
 Check(resolutionRmse < 8, $"Changing mesh resolution changed the geography too much (RMSE {resolutionRmse:F2}m).");
 
+// Climate coherence (island): no snow beside desert, a climate desert kept; off keeps the earlier biomes.
+foreach (long seed in new long[] { 42, 2026, 7 })
+{
+    var s = TerrainPresetCatalog.Create(TerrainStyle.Island, 369);
+    s.CellSize = 20; s.MountainHeight = 1100; s.Tributaries = 3; s.Roads = false; s.CoherentClimate = true;
+    var coherent = new TerrainGenerator(seed, s).Generate();
+    Check(BiomeRules.Violations(coherent).Count == 0, $"Coherent climate must keep snow away from desert and the other BiomeRules (seed {seed}: {string.Join("; ", BiomeRules.Violations(coherent))}).");
+    Check(coherent.Biomes.Count(b => b == Biome.Desert) >= 1000, $"Coherent climate must keep a climate desert (seed {seed}).");
+}
+
+// Island regions: ranges radiate from the massif and split the island; off leaves no region data.
+foreach (long seed in new long[] { 42, 2026, 7 })
+{
+    WorldSettings Island(bool on)
+    {
+        var s = TerrainPresetCatalog.Create(TerrainStyle.Island, 369);
+        s.CellSize = 20; s.MountainHeight = 1100; s.Tributaries = 3; s.Roads = false; s.CoherentClimate = true; s.Regions = on;
+        return s;
+    }
+    var flat = new TerrainGenerator(seed, Island(false)).Generate();
+    var ranged = new TerrainGenerator(seed, Island(true)).Generate();
+    Check(flat.Region == null && flat.RegionList.Count == 0 && flat.Passes.Count == 0, $"Regions off must leave no region data (seed {seed}).");
+    Check(ranged.Region != null && ranged.RegionList.Count >= 6 && ranged.Passes.Count == ranged.RegionList.Count - 1, $"Regions must split the island into a massif and 5-6 regions, one pass per range (seed {seed}).");
+    int land = ranged.Region!.Count(r => r != 255);
+    Check(ranged.RegionList.All(r => ranged.Region.Count(x => x == r.Id) > land * .04), $"Every region must hold a real share of the land (seed {seed}).");
+    Check(ranged.RegionList.Skip(1).Select(r => r.Relief).Distinct().Count() >= 3, $"Regions must differ in relief (seed {seed}).");
+    Check(ranged.Sites.Count == flat.Sites.Count, $"Regions must keep every planned place (seed {seed}).");
+    Check(BiomeRules.Violations(ranged).Count == 0, $"Regions must keep the climate rules (seed {seed}).");
+    // Routes (the island's trails) go round by the passes: none climbs a standing crest unless it leads to a place on the range.
+    int overCrest = 0;
+    foreach (var l in ranged.RoadLinks)
+    {
+        if (l.Cells == null) continue;
+        bool endOnRange = ranged.RangeCrest![ranged.Index(ranged.Sites[l.From].X, ranged.Sites[l.From].Z)] > .2f || ranged.RangeCrest[ranged.Index(ranged.Sites[l.To].X, ranged.Sites[l.To].Z)] > .2f;
+        if (endOnRange) continue;
+        for (int k = 1; k < l.Cells.Count; k++)
+        {
+            byte ra = ranged.Region[l.Cells[k - 1]], rb = ranged.Region[l.Cells[k]];
+            bool crossing = ra != rb && ra != 255 && rb != 255 && ra != 0 && rb != 0;
+            if (crossing && Math.Max(ranged.RangeCrest[l.Cells[k]], ranged.RangeCrest[l.Cells[k - 1]]) > .5f) overCrest++;
+        }
+    }
+    Check(overCrest == 0, $"Routes must cross ranges at their passes (seed {seed}: {overCrest} over a crest).");
+    // Places of interest: many, spread out, clear of towns and water, a fort by the passes; none without regions.
+    var places = ranged.Places;
+    bool apart = places.All(a => places.All(b => ReferenceEquals(a, b) || (a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z) >= 13 * 13));
+    bool dry = places.All(p => !ranged.Ocean[ranged.Index(p.X, p.Z)] && ranged.WaterDepth[ranged.Index(p.X, p.Z)] <= 0);
+    bool clear = places.All(p => ranged.Sites.All(s => (s.X - p.X) * (s.X - p.X) + (s.Z - p.Z) * (s.Z - p.Z) >= (s.Radius + 11) * (s.Radius + 11)));
+    Check(flat.Places.Count == 0 && places.Count >= 120 && apart && dry && clear && places.Count(p => p.Kind == PlaceKind.PassFort) >= ranged.Passes.Count - 1 && places.Select(p => p.Kind).Distinct().Count() >= 6,
+        $"Places of interest must be many, 260 m apart, dry, clear of towns, with forts at the passes (seed {seed}: {places.Count}).");
+    // Landmarks: one per region (none without regions), in its own region, dry, clear of towns, and no place on top of one.
+    var marks = ranged.Landmarks;
+    Check(flat.Landmarks.Count == 0 && marks.Count == ranged.RegionList.Count && marks.Select(m => m.Region).Distinct().Count() == marks.Count
+        && marks.All(m => ranged.Region[ranged.Index(m.X, m.Z)] == m.Region && !ranged.Ocean[ranged.Index(m.X, m.Z)] && ranged.WaterDepth[ranged.Index(m.X, m.Z)] <= 0)
+        && marks.All(m => ranged.Sites.All(s => (s.X - m.X) * (s.X - m.X) + (s.Z - m.Z) * (s.Z - m.Z) >= (s.Radius + 15) * (s.Radius + 15)))
+        && marks.All(m => places.All(p => (p.X - m.X) * (p.X - m.X) + (p.Z - m.Z) * (p.Z - m.Z) >= 13 * 13)),
+        $"Every region must have one landmark of its own, dry, clear of towns and places (seed {seed}: {marks.Count}).");
+}
+
 if (failures.Count > 0)
 {
     foreach (string failure in failures) Console.Error.WriteLine("FAIL: " + failure);

@@ -45,6 +45,13 @@ public sealed class WorldSettings
     public double RiverLength { get; set; } = .48;
     /// <summary>Island style: number of short side rivers joining the main one (0 = none).</summary>
     public int Tributaries { get; set; }
+    /// <summary>Island style: climate-coherent biomes — no snow beside desert (see <see cref="BiomeRules"/>), and a desert
+    /// where the climate is hot and dry. Off keeps the earlier output bit for bit.</summary>
+    public bool CoherentClimate { get; set; }
+    /// <summary>Island style: regions — mountain ranges radiate from the central peak toward the coast and split the island
+    /// into 5-6 regions, each with its own relief (plains, stepped plateau, rugged or rolling hills); every range keeps a
+    /// low passes. Off keeps the earlier output bit for bit.</summary>
+    public bool Regions { get; set; }
     /// <summary>Island style: military posts on random flat ground 350-800 m around each settled place (0 = none).</summary>
     public int OutpostsPerCity { get; set; } = 3;
     /// <summary>Island style: lay visible roads, tracks and bridges. Off still computes the travel routes (RoadLinks with their cells) for AI, without marking any ground.</summary>
@@ -119,6 +126,18 @@ public sealed class SurfaceMap
     public List<RoadLink> RoadLinks { get; } = new();
     /// <summary>Preferred source cell of the principal river, or -1 to pick the longest drainage path.</summary>
     public int RiverSource { get; set; } = -1;
+    /// <summary>Island regions (WorldSettings.Regions): region index of every cell (0 = central massif, 255 = sea), else null.</summary>
+    public byte[]? Region { get; internal set; }
+    /// <summary>Island regions: one entry per region, index = id (empty when the option is off).</summary>
+    public List<IslandRegion> RegionList { get; } = new();
+    /// <summary>Island regions: the low crossing of each range, as a cell index (empty when the option is off).</summary>
+    public List<int> Passes { get; } = new();
+    /// <summary>Island regions: 0..1 strength of a range crest at each cell (0 at its pass); routes pay to climb over it.</summary>
+    public float[]? RangeCrest { get; internal set; }
+    /// <summary>Island regions: small places of interest between the settlements (ruins, towers, camps...), empty when off.</summary>
+    public List<PlaceOfInterest> Places { get; } = new();
+    /// <summary>Island regions: one landmark per region, seen from afar (a summit cairn on the massif); empty when off.</summary>
+    public List<Landmark> Landmarks { get; } = new();
     /// <summary>Heads of the short side rivers (island style); hydrology traces each down to the main river.</summary>
     public List<int> TributarySources { get; } = new();
     /// <summary>Military posts around the settled places (island style), each on its own levelled flat spot.</summary>
@@ -214,6 +233,16 @@ public sealed class GeneratedWorld
 public enum SiteKind { Village, Mine, Fishing, Farm, HuntersCamp, Outpost, Ruins, Town, Port, BanditCamp, Nest }
 /// <summary>A flattened place in grid cells; Radius in cells.</summary>
 public sealed record Site(SiteKind Kind, int X, int Z, int Radius, int Tier = 1);
+/// <summary>Relief character of an island region.</summary>
+public enum RegionRelief { Massif, Rolling, Plains, Plateau, Rugged }
+/// <summary>An island region: Id indexes SurfaceMap.Region; centre in grid cells.</summary>
+public sealed record IslandRegion(int Id, RegionRelief Relief, int CenterX, int CenterZ);
+/// <summary>Kind of a small place of interest.</summary>
+public enum PlaceKind { PassFort, Watchtower, Lookout, Camp, Ruin, Shrine, Den, Wreck }
+/// <summary>A small place of interest in grid cells; Region indexes SurfaceMap.RegionList.</summary>
+public sealed record PlaceOfInterest(PlaceKind Kind, int X, int Z, int Region);
+/// <summary>A region's landmark in grid cells; its form follows the region's relief.</summary>
+public sealed record Landmark(int Region, RegionRelief Relief, int X, int Z);
 /// <summary>A levelled military post on flat ground near a settlement (Site = index into SurfaceMap.Sites); grid cells.</summary>
 public sealed record OutpostSite(int Site, int X, int Z, int Radius);
 /// <summary>Road between two sites (indexes into SurfaceMap.Sites); Length in metres; Paved for the asphalt highways; Cells is the route.</summary>

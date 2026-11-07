@@ -289,13 +289,13 @@ public sealed partial class TerrainGenerator
         public bool BridgeDeepWater;
         /// <summary>Dry cells beside a river (its rendered water reaches them): costly, so roads cross the river instead of hugging it.</summary>
         public bool[]? Bank;
-        private float Cost(int i) => _map.Ocean[i] ? (_map.WaterDepth[i] < 2.5f ? 60 : BridgeDeepWater ? 150 : float.PositiveInfinity) // shallow sea: causeway
+        private float Cost(int i) => _map.Ocean[i] ? (_map.WaterDepth[i] < 2.5f ? (_map.RangeCrest != null ? 400 : 60) : BridgeDeepWater ? 150 : float.PositiveInfinity) // shallow sea: causeway (island regions: only when no pass will do)
             : _map.Biomes[i] == Biome.Snow ? 40
             : _map.WaterDepth[i] > 0 ? 20 // bridge
             : Bank?[i] == true ? 12
             : _map.Road[i] ? .6f
             : _map.Slope[i] > .9f ? 400 // cliffs only as a last resort: a road there would be a ramp nobody can walk
-            : 1 + _map.Slope[i] * 12;
+            : 1 + _map.Slope[i] * 12 + (_map.RangeCrest?[i] ?? 0) * 300; // island regions: go round by the pass, not over the crest
 
         public List<int>? Find(int start, int goal)
         {

@@ -310,7 +310,7 @@ public sealed partial class TerrainGenerator
             else map.Biomes[i] = Biome.Grassland;
         } });
         MarkBeaches(map);
-        if (IsIsland) { ApplyIslandBiomes(map); BuildRoads(map); ComputeVegetation(map); return; }
+        if (IsIsland) { ApplyIslandBiomes(map); if (_settings.CoherentClimate) CoherentBiomes(map); if (_settings.Regions) AssignRegions(map); BuildRoads(map); if (_settings.Regions) { GenerateLandmarks(map); GeneratePlaces(map); } ComputeVegetation(map); return; }
         ApplyBiomeQuotas(map);
         ApplyBiomeSelection(map);
         ComputeVegetation(map);
