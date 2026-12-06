@@ -132,6 +132,21 @@ O Studio incorpora os recursos do adaptador e a DLL do núcleo, inclusive quando
 
 O núcleo não abre programas. O Studio só abre a Unity após a autorização na tela de criação. Pastas protegidas são rejeitadas e destinos existentes exigem a opção de substituição.
 
+## Relevo importado (lugar real)
+
+Com `WorldSettings.ImportedHeight` (estilo `Island`), o gerador monta um **lugar real** no lugar da ilha. É assim que o SimulationLife faz o mapa de Campo Grande (MS). Sem esses campos, a ilha sai **idêntica** à de antes (conferido byte a byte).
+
+| Campo | Conteúdo (`Size × Size`, linha z de sul para norte, coluna x de oeste para leste) | Efeito |
+|---|---|---|
+| `ImportedHeight` | Altura em metros, já acima de `SeaLevel` | Substitui o ruído e a forma da ilha. Ficam de fora a erosão, o rio esculpido, o relaxamento de encostas, o corte de picos e o rebalanceamento de massa. A água sai por **todas as bordas** (`Hydrology.Solve(..., everyEdge)`). Os assentamentos seguem um plano ajustado ao chão, com no máximo 4% de inclinação (`LevelOnSlope`). Clima de Cerrado. Anel de mata na borda (`ImportedForestBorder`, 30 células) |
+| `ImportedLandCover` | Classe ESA WorldCover por célula | Biomas: mata → Floresta, arbustos e solo exposto → Savana, área úmida → Pântano, resto → Campo. Densidade da vegetação por classe |
+| `ImportedWater` | 0 seco, 1 córrego, 2 rio, 3 lago, 4 área alagada | Substitui os canais deduzidos pela drenagem. Leitos de 0,8 m (córrego) e 1,6 m (rio); cada lago com superfície plana. Os assentamentos evitam a água |
+| `ImportedStreets` | `Street(Kind, Name, Cells)` | Ficam em `SurfaceMap.Streets`. Só as avenidas (tipo 1) viram `Road` |
+| `ImportedDistrictGrid` + `ImportedDistricts` | Id do bairro por célula (255 = nenhum) e `District(Id, Name, CenterX, CenterZ)` | Viram `Region`/`RegionList` e `SurfaceMap.Districts` |
+| `ImportedBuildingHeight` | Altura da construção em metros (0 = nenhuma) | Fica em `SurfaceMap.BuildingHeight`. Livre nas avenidas, na água, no anel da borda e a 2 raios dos assentamentos; a vegetação vai a 0 dentro dos blocos |
+
+Os dados reais (Copernicus GLO-30, ESA WorldCover e OpenStreetMap) são preparados pelos scripts `tools/city-map/*.py` do SimulationLife e montados por `tools/GeneratorParity bake-city`. A ilha clássica continua aqui: `bake 2026 34` no mesmo `GeneratorParity` gera o mapa da ilha, e `same-map` compara o conteúdo de dois mapas.
+
 ## Rios e exploração
 
 `RiverSurfaceField` fornece leito, superfície, profundidade e corrente a partir de um único campo refinado. A hidrologia seleciona uma única saída principal, traça o curso mais longo até ela, mantém poucos afluentes e escava lagoas em áreas baixas e suaves. `WaterPhysics` mantém utilitários de submersão, arrasto e empuxo. O adaptador utiliza Terrain nativo, água animada, personagem com caminhada/corrida/salto, câmera com colisão e mouse livre, natação e correnteza.
@@ -160,3 +175,7 @@ Validação do pacote: `dotnet run --project tests/ProceduralWorld.RiverTests`. 
 - Sem commit nem push; resultados e limites das medições Unity ficam no README do SimulationLife.
 - A continuação também removeu rotas de postos descartadas com `Roads=false`, paralelizou as rotas invisíveis independentes e substituiu verificações repetidas de espaçamento por máscaras. Erosão e supressão de picos reavaliam apenas vizinhanças/arestas afetadas, mantendo a ordem original das transferências. As 36 propriedades completas das cinco superfícies passaram contra a DLL original, e a suíte `ProceduralWorld.Tests` passou novamente. Evidência em `SimulationLife/artifacts/full-surface-parity.txt` e `pwg-tests.txt`.
 - O roteador rejeita destinos intransponíveis e componentes desconectados antes da busca A*, preservando os resultados. A seed 2026 no projeto completo da Unity caiu de 6.430 para 4.539 ms até o mundo pronto. A comparação completa das cinco superfícies passou novamente após essa alteração.
+
+### 20–21/11/2026 — Relevo importado para o mapa real do SimulationLife
+
+Novo `ImportedRelief.cs` e campos `Imported*` em `WorldSettings`. Em `SurfaceMap`: `Streets`, `Districts` e `BuildingHeight`. `Hydrology.Solve` ganhou saídas por todas as bordas para o relevo real; `IslandSettlements` ganhou `LevelOnSlope`. Sem os campos novos, a ilha não muda: o mapa da seed 2026, terreno 34, sai com o mesmo conteúdo (`same-map`). Testes do gerador (`ProceduralWorld.Tests`) e as 36 comparações bit a bit da erosão aprovados. Em 21/11/2026 o SimulationLife deixou de usar a ilha; ela segue disponível aqui.

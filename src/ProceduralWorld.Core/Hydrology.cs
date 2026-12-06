@@ -25,6 +25,9 @@ internal static class Hydrology
         double targetMass = map.Height.Sum(x => (double)x);
         bool preserveLakes = settings.WaterMode == WaterMode.RiversAndLakes;
         float[] bias = MeanderBias(map);
+        // Imported (real) relief is a cut of a larger land: water leaves through every edge, not one lowest point.
+        bool real = settings.ImportedHeight != null;
+        DrainageSolution Solve(SurfaceMap m, float[] b) => Hydrology.Solve(m, b, real);
 
         DrainageSolution first = Solve(map, bias);
         MarkMainRiver(map, first, settings);
@@ -36,6 +39,19 @@ internal static class Hydrology
 
         DrainageSolution second = Solve(map, bias);
         FillClosedDepressions(map, second, preserveLakes);
+        // Imported (real) relief: only what the water needs — drainage, channel beds, filled pits. No slope relaxation,
+        // step limits, peak suppression or mass rebalancing: those reshape a real place.
+        if (real)
+        {
+            DrainageSolution realFinal = Solve(map, bias);
+            EnsureDownhillReceivers(map, realFinal);
+            MarkMainRiver(map, realFinal, settings);
+            MarkChannels(map, settings);
+            AssignWater(map, settings, realFinal);
+            ClassifyBasinsAndStreams(map, realFinal);
+            MarkOcean(map, settings);
+            return;
+        }
         Erosion.RelaxSlopes(map, .90f, 32);
         keepValleys?.Invoke(map);
         DrainageSolution settled = Solve(map, bias);
@@ -104,7 +120,7 @@ internal static class Hydrology
         }
     }
 
-    internal static DrainageSolution Solve(SurfaceMap map, float[]? bias = null)
+    internal static DrainageSolution Solve(SurfaceMap map, float[]? bias = null, bool everyEdge = false)
     {
         int n = map.Size, count = n * n;
         Array.Clear(map.Flow, 0, map.Flow.Length);
@@ -115,7 +131,7 @@ internal static class Hydrology
         var heap = new MinHeap(count);
         int orderCount = 0;
         float Routing(int i) => bias is null ? map.Height[i] : map.Height[i] + bias[i];
-        foreach (int outlet in SelectOutlets(map))
+        foreach (int outlet in everyEdge ? Boundary(map) : SelectOutlets(map))
         {
             filled[outlet] = Routing(outlet);
             visited[outlet] = true;
@@ -149,6 +165,14 @@ internal static class Hydrology
             if (receiver >= 0) map.Flow[receiver] += map.Flow[cell];
         }
         return new DrainageSolution(filled, order, orderCount);
+    }
+
+    private static IReadOnlyList<int> Boundary(SurfaceMap map)
+    {
+        int n = map.Size; var edge = new List<int>(n * 4 - 4);
+        for (int x = 0; x < n; x++) { edge.Add(map.Index(x, 0)); edge.Add(map.Index(x, n - 1)); }
+        for (int z = 1; z < n - 1; z++) { edge.Add(map.Index(0, z)); edge.Add(map.Index(n - 1, z)); }
+        return edge;
     }
 
     private static IReadOnlyList<int> SelectOutlets(SurfaceMap map)

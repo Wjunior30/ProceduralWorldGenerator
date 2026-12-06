@@ -30,7 +30,8 @@ public sealed partial class TerrainGenerator
         void Stage(string name) { if (watch == null) return; stageCompleted!(name, watch.Elapsed.TotalMilliseconds); watch.Restart(); }
         var map = new SurfaceMap(_settings.Size, _settings.CellSize);
         int n = map.Size;
-        if (IsIsland) PrepareIsland(map);
+        if (IsIsland && !IsImported) PrepareIsland(map);
+        else if (IsImported) _riverBed = new bool[n * n]; // no carved island river: sites and roads see no river bed
         Parallel.For(0, n, z =>
         {
             for (int x = 0; x < n; x++)
@@ -56,7 +57,8 @@ public sealed partial class TerrainGenerator
                 double hardness = Math.Max(.12, Math.Min(.98, profile.Hardness + featureB * .08));
                 double h = FormHeight(_settings.TerrainStyle, continent, region, ridge, fault, plateauNoise, basin, detail, featureA, featureB, hardness);
                 h += SignatureRelief(_settings.TerrainStyle, px, pz, (n - 1) * map.CellSize);
-                if (IsIsland) h = IslandHeight(h, px, pz, (n - 1) * map.CellSize, featureA, featureB);
+                if (IsImported) h = _settings.ImportedHeight![map.Index(x, z)];
+                else if (IsIsland) h = IslandHeight(h, px, pz, (n - 1) * map.CellSize, featureA, featureB);
                 int i = map.Index(x, z);
                 map.Height[i] = (float)Math.Max(4, h);
                 map.Ridge[i] = (float)ridge;
@@ -67,10 +69,11 @@ public sealed partial class TerrainGenerator
             }
         });
         Stage("noise");
-        if (IsIsland) { SmoothIslandRelief(map); CarveIslandRiver(map); }
+        if (IsIsland && !IsImported) { SmoothIslandRelief(map); CarveIslandRiver(map); }
         Stage("island");
 
         double massBeforeErosion = map.Height.Sum(x => (double)x);
+        if (IsImported) return FinishImported(map, massBeforeErosion, Stage); // real relief: no erosion or slope relaxation
         Erosion.ApplyThermal(map, _settings.ErosionIterations, _settings.ErosionStrength, _settings.TerrainStyle);
         Stage("thermal");
         Erosion.ApplyStreamPower(map, 6, _settings.TerrainStyle switch
@@ -310,6 +313,7 @@ public sealed partial class TerrainGenerator
             else map.Biomes[i] = Biome.Grassland;
         } });
         MarkBeaches(map);
+        if (IsImported) { ApplyImportedBiomes(map); BuildRoads(map); ApplyImportedStreets(map); ComputeVegetation(map); ThickenImportedBorder(map); return; }
         if (IsIsland) { ApplyIslandBiomes(map); if (_settings.CoherentClimate) CoherentBiomes(map); if (_settings.Regions) AssignRegions(map); BuildRoads(map); if (_settings.Regions) { GenerateLandmarks(map); GeneratePlaces(map); } ComputeVegetation(map); return; }
         ApplyBiomeQuotas(map);
         ApplyBiomeSelection(map);

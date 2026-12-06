@@ -64,6 +64,27 @@ public sealed class WorldSettings
     public double ForestClearings { get; set; } = .3;
     /// <summary>Multiplier on the vegetation cover (SurfaceMap.Vegetation).</summary>
     public double VegetationDensity { get; set; } = 1;
+    /// <summary>Island style only: real relief (metres, Size*Size, row z then column x) used instead of the noise and
+    /// the island shaping. Erosion and the carved island river are skipped; sites, hydrology and climate run on it.
+    /// Heights must already sit above SeaLevel. Null (default) keeps the generated island unchanged.</summary>
+    public float[]? ImportedHeight { get; set; }
+    /// <summary>With ImportedHeight: width in cells of the dense forest ring that closes the map edge.</summary>
+    public int ImportedForestBorder { get; set; } = 30;
+    /// <summary>With ImportedHeight: ESA WorldCover class per cell (10 trees, 20 shrub, 30 grass, 40 crop, 50 built-up,
+    /// 60 bare, 80 water, 90 wetland...), Size*Size. Null = biomes from moisture.</summary>
+    public byte[]? ImportedLandCover { get; set; }
+    /// <summary>With ImportedHeight: mapped water per cell (0 dry, 1 stream, 2 river, 3 lake, 4 wetland), Size*Size.
+    /// When set it replaces the channels the drainage would choose.</summary>
+    public byte[]? ImportedWater { get; set; }
+    /// <summary>With ImportedHeight: mapped streets (cells on this grid). Their cells become Road and the map keeps them
+    /// as Streets for the trails.</summary>
+    public IReadOnlyList<Street>? ImportedStreets { get; set; }
+    /// <summary>With ImportedHeight: district id per cell (255 = none), Size*Size, with the names in ImportedDistricts.</summary>
+    public byte[]? ImportedDistrictGrid { get; set; }
+    public IReadOnlyList<District>? ImportedDistricts { get; set; }
+    /// <summary>With ImportedHeight: placeholder building height per cell (m, 0 = none), Size*Size. Cells on avenues, water
+    /// and around the game's sites stay free.</summary>
+    public float[]? ImportedBuildingHeight { get; set; }
     public void Validate()
     {
         if (GenerationVersion < 1 || Size < 17) throw new ArgumentOutOfRangeException(nameof(Size));
@@ -73,6 +94,12 @@ public sealed class WorldSettings
             throw new ArgumentOutOfRangeException(nameof(WindX), "Wind must be a finite, non-zero 2D vector.");
         if (CoastRadius <= .1 || CoastRadius > .5 || RiverStart < 0 || RiverLength <= 0 || Tributaries < 0 || Tributaries > 12) throw new ArgumentOutOfRangeException(nameof(CoastRadius), "Island shape out of range.");
         if (ErosionIterations < 0 || ErosionIterations > 200) throw new ArgumentOutOfRangeException(nameof(ErosionIterations));
+        if (ImportedHeight != null && (ImportedHeight.Length != Size * Size || TerrainStyle != TerrainStyle.Island || ImportedForestBorder < 0 || ImportedForestBorder * 2 >= Size))
+            throw new ArgumentException("Imported relief needs Size*Size heights, the island style and a border narrower than half the map.", nameof(ImportedHeight));
+        if ((ImportedLandCover != null || ImportedWater != null) && (ImportedHeight == null || (ImportedLandCover?.Length ?? Size * Size) != Size * Size || (ImportedWater?.Length ?? Size * Size) != Size * Size))
+            throw new ArgumentException("Imported land cover and water need the imported relief and Size*Size cells.", nameof(ImportedLandCover));
+        if (ImportedDistrictGrid != null && (ImportedHeight == null || ImportedDistrictGrid.Length != Size * Size || ImportedDistricts == null || ImportedDistricts.Count > 255 || ImportedDistricts.Select((d, k) => d.Id != k).Any(x => x)))
+            throw new ArgumentException("Imported districts need the imported relief, Size*Size cells and ids 0..n-1 (at most 255).", nameof(ImportedDistrictGrid));
         if (EnabledBiomes is null || EnabledBiomes.Length == 0 || !EnabledBiomes.Any(x => x is not Biome.River and not Biome.Lake))
             throw new ArgumentException("At least one terrestrial biome must be enabled.", nameof(EnabledBiomes));
         EnabledBiomes = EnabledBiomes.Distinct().ToArray();
@@ -84,7 +111,7 @@ public sealed class SurfaceMap
     public SurfaceMap(int size, float cellSize)
     {
         Size = size; CellSize = cellSize; int count = checked(size * size);
-        Height = new float[count]; Vegetation = new float[count]; Slope = new float[count]; Temperature = new float[count]; Moisture = new float[count];
+        Height = new float[count]; BuildingHeight = new float[count]; Vegetation = new float[count]; Slope = new float[count]; Temperature = new float[count]; Moisture = new float[count];
         Flow = new float[count]; WaterDepth = new float[count]; LagoonSurface = new float[count]; Sediment = new float[count]; Ridge = new float[count]; Continentalness = new float[count]; RockHardness = new float[count]; Strata = new float[count];
         Curvature = new float[count]; SlopeSaturation = new float[count]; BasinId = new int[count]; StreamOrder = new byte[count]; CaveOpening = new bool[count]; Landforms = new LandformKind[count];
         DrainageReceiver = Enumerable.Repeat(-1, count).ToArray(); RiverChannel = new bool[count]; MainRiverChannel = new bool[count]; LagoonBasin = new bool[count]; Ocean = new bool[count]; Road = new bool[count]; PavedRoad = new bool[count]; Biomes = new Biome[count]; Geology = new GeologicalIdentity[count];
@@ -92,6 +119,8 @@ public sealed class SurfaceMap
     public int Size { get; }
     public float CellSize { get; }
     public float[] Height { get; }
+    /// <summary>Imported real place: height in metres of the placeholder building block on each cell (0 = none).</summary>
+    public float[] BuildingHeight { get; }
     public float[] Slope { get; }
     public float[] Temperature { get; }
     public float[] Moisture { get; }
@@ -124,6 +153,12 @@ public sealed class SurfaceMap
     /// <summary>Flattened places for settlements, work and factions.</summary>
     public List<Site> Sites { get; } = new();
     public List<RoadLink> RoadLinks { get; } = new();
+    /// <summary>Imported real place: mapped streets (kind 1 avenue, 2 street, 3 track), drawn as dirt trails; their
+    /// cells are also Road. Empty for generated worlds.</summary>
+    public List<Street> Streets { get; } = new();
+    /// <summary>Imported real place: named districts (neighbourhoods); Region holds each cell's district id. Empty for
+    /// generated worlds.</summary>
+    public List<District> Districts { get; } = new();
     /// <summary>Preferred source cell of the principal river, or -1 to pick the longest drainage path.</summary>
     public int RiverSource { get; set; } = -1;
     /// <summary>Island regions (WorldSettings.Regions): region index of every cell (0 = central massif, 255 = sea), else null.</summary>
@@ -246,6 +281,8 @@ public sealed record Landmark(int Region, RegionRelief Relief, int X, int Z);
 /// <summary>A levelled military post on flat ground near a settlement (Site = index into SurfaceMap.Sites); grid cells.</summary>
 public sealed record OutpostSite(int Site, int X, int Z, int Radius);
 /// <summary>Road between two sites (indexes into SurfaceMap.Sites); Length in metres; Paved for the asphalt highways; Cells is the route.</summary>
+public sealed record Street(byte Kind, string? Name, IReadOnlyList<int> Cells);
+public sealed record District(int Id, string Name, int CenterX, int CenterZ);
 public sealed record RoadLink(int From, int To, float Length, bool Paved = false, IReadOnlyList<int>? Cells = null);
 
 /// <summary>Kind of ground a planned site prefers (Any = wherever it is flat).</summary>

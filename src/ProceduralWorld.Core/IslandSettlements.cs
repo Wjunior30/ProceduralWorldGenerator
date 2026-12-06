@@ -107,6 +107,7 @@ public sealed partial class TerrainGenerator
             foreach (var p in chosen) map.Outposts.Add(new OutpostSite(s, p.X, p.Z, postRadius));
         }
 
+        if (IsImported) { foreach (var (cx, cz, radius) in map.Sites.Select(x => (x.X, x.Z, x.Radius)).Concat(map.Outposts.Select(o => (o.X, o.Z, o.Radius))).ToList()) LevelOnSlope(map, cx, cz, radius, i => _riverBed[i]); return; }
         double massBefore = map.Height.Sum(h => (double)h); var levelled = new bool[map.Height.Length];
         foreach (var (cx, cz, radius) in map.Sites.Select(x => (x.X, x.Z, x.Radius)).Concat(map.Outposts.Select(o => (o.X, o.Z, o.Radius))).ToList())
         {
@@ -135,6 +136,38 @@ public sealed partial class TerrainGenerator
         for (int i = 0; i < map.Height.Length; i++) if (!levelled[i]) map.Height[i] += correction;
     }
 
+    /// <summary>Imported relief: a site follows the real ground instead of becoming a mesa. The ground under it is fitted
+    /// with a plane (least squares), its gradient capped at 4% so houses still stand, and the site eases into that plane
+    /// up to 2.5 radii. Bumps go, the hillside stays; no mass correction spreads the change over the rest of the map.</summary>
+    private void LevelOnSlope(SurfaceMap map, int cx, int cz, int radius, Func<int, bool> keep)
+    {
+        int n = map.Size; double sx = 0, sz = 0, sh = 0, sxx = 0, szz = 0, sxz = 0, sxh = 0, szh = 0; int count = 0;
+        for (int dz = -radius; dz <= radius; dz++) for (int dx = -radius; dx <= radius; dx++)
+        {
+            int x = cx + dx, z = cz + dz; if (x < 0 || z < 0 || x >= n || z >= n || dx * dx + dz * dz > radius * radius) continue;
+            int i = map.Index(x, z); if (keep(i)) continue;
+            double h = map.Height[i]; sx += dx; sz += dz; sh += h; sxx += dx * dx; szz += dz * dz; sxz += dx * dz; sxh += dx * h; szh += dz * h; count++;
+        }
+        if (count < 3) return;
+        double mx = sx / count, mz = sz / count, mh = sh / count;
+        double cxx = sxx / count - mx * mx, czz = szz / count - mz * mz, cxz = sxz / count - mx * mz, cxh = sxh / count - mx * mh, czh = szh / count - mz * mh;
+        double det = cxx * czz - cxz * cxz, gx = 0, gz = 0;
+        if (Math.Abs(det) > 1e-9) { gx = (cxh * czz - czh * cxz) / det; gz = (czh * cxx - cxh * cxz) / det; }
+        double grade = Math.Sqrt(gx * gx + gz * gz) / map.CellSize, cap = .04;
+        if (grade > cap) { gx *= cap / grade; gz *= cap / grade; }
+        double centre = mh - gx * mx - gz * mz;
+        float floor = _settings.SeaLevel + 1.5f;
+        int outer = (int)Math.Ceiling(radius * 2.5);
+        for (int dz = -outer; dz <= outer; dz++) for (int dx = -outer; dx <= outer; dx++)
+        {
+            int x = cx + dx, z = cz + dz; if (x < 0 || z < 0 || x >= n || z >= n) continue;
+            int i = map.Index(x, z); if (keep(i)) continue;
+            double w = Smooth(2.5, 1.0, Math.Sqrt(dx * dx + dz * dz) / radius);
+            double target = Math.Max(floor, centre + gx * dx + gz * dz);
+            map.Height[i] += (float)((target - map.Height[i]) * w);
+        }
+    }
+
     private static void MarkCircle(bool[] mask, int size, int cx, int cz, int radius)
     {
         for (int z = Math.Max(0, cz - radius); z <= Math.Min(size - 1, cz + radius); z++)
@@ -151,6 +184,7 @@ public sealed partial class TerrainGenerator
         int n = map.Size;
         foreach (var (cx, cz, radius) in map.Sites.Select(s => (s.X, s.Z, s.Radius)).Concat(map.Outposts.Select(o => (o.X, o.Z, o.Radius))).ToList())
         {
+            if (IsImported) { LevelOnSlope(map, cx, cz, radius, i => map.RiverChannel[i] || map.WaterDepth[i] > 0 || map.Ocean[i]); continue; }
             var ground = new List<float>();
             for (int dz = -radius; dz <= radius; dz++) for (int dx = -radius; dx <= radius; dx++)
             {
